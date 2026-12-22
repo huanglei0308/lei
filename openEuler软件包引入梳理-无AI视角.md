@@ -81,6 +81,35 @@ community/sig/<SIG 名>/sig-info.yaml（或 OWNERS）               ← 把 src-
 | 可选功能 | `Recommends:/Suggests:/Supplements:/Enhances:` | 插件、addon 类 |
 | 虚拟能力 | `pkgconfig(foo)`、`mvn(g:a)`、`npm(name)`、`perl(strict)`、`dist(foo)` | 由依赖生成器自动产出或手工声明，是跨语言"按能力依赖"的标准写法 |
 
+#### “子包对主包”是什么意思
+
+一个 spec 一次构建可以切出多个 RPM。以 `src-openeuler/zlib` 的 spec 为例（节选）：
+
+```spec
+Name:             zlib
+Version:          1.4
+Release:          1
+...
+%package          devel
+Summary:          Header files and libraries for Zlib development
+Requires:         %{name} = %{version}-%{release}
+
+%package          -n minizip
+...
+Requires:         %{name} = %{version}-%{release}
+
+%package          -n minizip-devel
+...
+Requires:         minizip = %{version}-%{release}
+Requires:         %{name}-devel = %{version}-%{release}
+```
+
+- `Name:` 对应的 `zlib` 是**主包**；`%package devel` 定义的 `zlib-devel`、`%package -n minizip` 定义的 `minizip` 都是**子包**（不写 `-n` 时子包全名为 `<主包名>-<子包名>`）。它们来自同一个源码包、同一次 `%build`，但**打包成彼此独立的 RPM**，安装、升级由 dnf 分别处理。
+- 用户在只装 `zlib-devel`（比如编译某个 C 程序）时，dnf 只看到一个 `zlib-devel` RPM，不会自动知道它还需要运行库 `zlib`——除非 `zlib-devel` 自己声明依赖。所以子包里写 `Requires: %{name} = %{version}-%{release}`，展开就是 `Requires: zlib = 1.4-1`。
+- **为什么必须写 `= %{version}-%{release}`**：RPM 里裸写 `Requires: zlib` 等价于“任意版本都满足”。假如 `zlib` 已经升到 1.4-2，而 `zlib-devel` 还停在 1.4-1，devel 里的头文件、pkgconfig、静态库就可能和主包里的动态库对不上，编译或运行直接失败。把版本和发行号一起锁死，等于把同一批次构建出来的 RPM 焊在一起，`dnf` 升级时必须成对升级。
+- 依赖方向是**子包 → 主包**（`zlib-devel → zlib`），主包反过来不依赖子包，否则形成循环。子包之间也可以互相依赖，如 `minizip-devel` 同时依赖 `minizip` 和 `zlib-devel`。
+- 架构相关的子包常写成 `Requires: %{name}%{?_isa} = %{version}-%{release}`，额外锁定同一 CPU 架构（x86_64 的 devel 不会配到 i686 的主包）；`BuildArch: noarch` 的包不能加 `%{?_isa}`。社区规范把“子包依赖主包必须写完整 `%{version}-%{release}`”列为检查项，原因就是防止单包升级造成版本错配。
+
 规范里还有几条与语言包强相关的硬规定：
 
 - `-devel` 包放头文件、`pkgconfig`、示例；`-libs` 放动态库；`-help` 放大文档；`lang` 放翻译（必须用 `%find_lang`）。
