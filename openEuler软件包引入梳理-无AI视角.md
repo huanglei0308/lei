@@ -236,9 +236,17 @@ xmvn 的依赖生成器会自动从 pom 推出 `mvn(...)` 形式的 `Requires`�
 
 **打包成应用**：非库类程序用 `%jpackage_script` 生成启动脚本（给 classpath 和主类），JDK 用 `java-17-openjdk-devel` / `java-21-openjdk-devel`；24.03 还提供 `java-latest-openjdk`。
 
-**EUR 上怎么提交**：没有 Maven 来源类型；写好 spec 后走 SCM 或 SRPM。注意 Maven 构建要联网拉依赖，而 mock chroot 默认允许网络，EUR builder 同样允许，但官方 EulerMaker 门禁要求离线可构建——所以进官方源的 Java 包必须在 BuildRequires 里把全部 `mvn()` 坐标写全，不能靠 `mvn` 联网。
+**EUR 上怎么提交**：没有 Maven 来源类型；写好 spec 后走 SCM 或 SRPM。
 
-**常见坑**：`%mvn_install` 后 `.mfiles` 为空（pom 模块没被 xmvn 识别）；一个 tarball 含多个子模块，需要用 `%pom_disable_module` 砍掉或分别打包；javadoc 子包漏 `%doc LICENSE`；传递依赖未声明导致在 EulerMaker 上 "nothing provides mvn(...)"。
+**为什么"BuildRequires 写全"就能离线构建**：
+
+1. **上游 `mvn` 默认联网**：tarball 里只有源码和 `pom.xml`，pom 只写了依赖坐标，没有 jar。`mvn` 默认按这些坐标去 Maven Central / 项目仓库下载到 `~/.m2/repository`，所以上游构建需要网络。
+2. **RPM 构建把这一步换成 dnf 装 RPM**：`BuildRequires: mvn(org.apache.commons:commons-lang3)` 是 RPM 的虚拟能力名，不是 Maven 的坐标查询。openEuler 仓库里的 Java 依赖 RPM（如 `apache-commons-lang3`）打包时由 xmvn 生成 `Provides: mvn(org.apache.commons:commons-lang3) = ...`，安装后把 jar/pom 按 Maven 仓库布局放进 `/usr/share/maven-repo`（`/usr/share/java` 下是符号链接等入口）。`mock`/`EulerMaker` 准备构建根时，dnf 根据 `BuildRequires` 把这些 RPM 装进 chroot。
+3. **`%mvn_build` 默认就是离线的**：openEuler 的 javapackages 中 `%mvn_build` 实际执行 `xmvn --batch-mode --offline`（除非显式 `%mvn_build -b` 或 `%global xmvn_bootstrap 1`）。XMvn 接管了 Maven 的依赖解析，从系统仓库（即 RPM 装进去的 `/usr/share/maven-repo`）按坐标找 jar/pom，`--offline` 禁止远端下载。所以只要依赖 RPM 已在 chroot 里，Maven 完全不需要联网。
+4. **"写全"的标准**：构建期间 Maven 需要的**全部**坐标都要有对应 RPM 提供并写进 `BuildRequires`，包括直接依赖、传递依赖、用到的 Maven 插件、parent POM，以及启用测试时的测试依赖。少一个，xmvn 离线解析就失败（`Could not resolve dependencies ... in offline mode`）；`BuildRequires` 里写了但仓库无 RPM 提供，则在准备构建根阶段就报 `nothing provides mvn(...)`。
+5. **本地能过、官方门禁不过的常见原因**：mock chroot 和 EUR builder 允许网络，可以用 bootstrap 模式（`%mvn_build -b`）临时从 Maven Central 下载缺失坐标，本地构建因此通过；官方 EulerMaker 离线，bootstrap 无法联网，缺失的坐标全部暴露。上游 javapackages 还提供 `xmvn-builddep`，可从一次成功构建留下的 `.xmvn-builddep` 列出大部分依赖坐标，再人工补插件、parent POM 和测试依赖。
+
+**常见坑**：`%mvn_install` 后 `.mfiles` 为空（pom 模块没被 xmvn 识别）；一个 tarball 含多个子模块，需要用 `%pom_disable_module` 砍掉或分别打包；javadoc 子包漏 `%doc LICENSE`；漏写依赖坐标在 EulerMaker 上报离线解析失败，写错坐标名报 `nothing provides mvn(...)`。
 
 ### 2.4 Go
 
