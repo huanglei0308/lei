@@ -488,7 +488,7 @@ EUR 没有 `_multibuild`。EUR 里的“Package”是项目下的一个构建单
 
 如果不想在一个项目里挂这么多 Package，也可以在提交前把多包仓库拆成“一个仓库一个 spec”的几个仓库，再在 EUR 里一仓一包；但这只是把 N 个 Package 分摊到不同仓库，EUR 里仍然是一个 Package 对应一个 spec。
 
-`tito` 方式要求仓库有 `tito` 配置（`rel-eng/`、`tito.props`），适合本身就用 tito 管理的项目；`mock_scm` 方式只要求能指定 spec 路径，更通用。
+EUR 选 SCM 来源时还要选“怎么从源码生成 SRPM”，默认方式是 `rpkg`，普通的“spec + 补丁 + 源码/tarball”仓库用默认的就行。界面里还有 `tito` 和 `tito test` 两个选项：tito 是 Fedora/RHEL 圈子里用的 git 打包工具，要求仓库本身按 tito 的约定维护配置（如 `rel-eng/tito.props`）和发布 tag；EUR 会直接执行 `tito build --srpm`，不是 tito 管理的仓库用不了。ROS 包和大多数 openEuler 仓库都不需要它。另外代码里还有 `make_srpm`（旧称 `mock_scm`）方式，要求仓库里有 `.copr/Makefile`，属于特例。
 
 ---
 
