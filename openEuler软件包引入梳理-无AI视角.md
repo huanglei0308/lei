@@ -313,7 +313,7 @@ BuildRequires:  rust-packaging >= 23        # 或 cargo-rpm-macros
 
 **EUR 上怎么提交**：SCM/SRPM，带 vendor tarball。
 
-**常见坑**：vendor tarball 与 `Cargo.lock` 不一致；`%cargo_prep` 在 openEuler 的宏（`macros.cargo` 有本地补丁）与 Fedora 文档略有差异，以 `rpm --showrc | grep cargo` 实际输出为准；debuginfo 对 Rust 二进制需要保留 strip。
+**常见坑**：vendor tarball 与 `Cargo.lock` 不一致；`%cargo_prep` 在 openEuler 的宏（`macros.cargo` 有本地补丁）与 Fedora 文档略有差异，以 `rpm --showrc | grep cargo` 实际输出为准；不要在 Cargo profile 或上游脚本里提前 `strip`（如 `strip = true`、`-C strip=symbols`），否则 rpmbuild 提取不到 debuginfo，应由 rpmbuild 的 debuginfo 提取与 `brp-strip` 统一处理，spec 里也不要随意 `%global debug_package %{nil}`。
 
 ### 2.6 Node.js
 
