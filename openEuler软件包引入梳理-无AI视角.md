@@ -376,9 +376,48 @@ cp -pr bin package.json semver.js %{buildroot}%{nodejs_sitelib}/semver
 
 一句话：**openEuler 对 ROS 的支持是"SIG 维护、EPOL 多版本发布、双架构、覆盖核心与常用包、长尾靠社区增量补"的状态；不是完整发行版级的 ROS 支持。**
 
-### 3.3 一个人把 ROS 包引入 openEuler 的流程（ROS SIG 官方做法）
+### 3.3 一个人把 ROS 包引入 openEuler 的流程（无 AI，可纯人工）
 
-ROS SIG 用 `ros-porting-tools`（本机 `legacy/` 目录即该工具）批量完成"上游 → spec → src-openeuler 仓库 → EulerMaker"：
+先澄清两点：
+
+- ROS SIG 官方流程**没有用 AI**。`ros-porting-tools`（本机 `ros-porting-tools/legacy/`）是一套 shell/Python 脚本，只做"按模板生成 spec、翻译 package.xml 依赖、建仓推分支"这类机械转换；官方文档给的是脚本链加手工的 EUR/EulerMaker 操作，人完全可以不用脚本按下面步骤手工做单包。
+- 我们 AI 引包里的 `ros-batch-import` 技能、`analyze_ros_deps.py`、`spec-rules-ros.md` 是后来自己写的实现，模仿的就是这套流程；它不是 ROS SIG 官方工具，也不是引入 ROS 包的必要环节。
+
+#### 3.3.1 手工引入单个 ROS 包（以 humble + openEuler 24.03-LTS 为例）
+
+0. **前置条件**：目标版本是 openEuler 24.03-LTS 的 `humble` 分支；除系统基础源外，构建还要依赖 ROS 基座（`ros-humble-ros-workspace`、`ament`、`rclcpp` 等），即官方 EPOL ROS 源或 ROS SIG 测试源（见 3.2）。已有官方仓库参考 `src-openeuler/rclcpp`（分支 `humble`、spec `rclcpp.spec`，产出的 RPM 名为 `ros-humble-rclcpp`）。
+
+1. **确定包、版本和源码**
+   - 在 `index.ros.org`、rosdistro `humble/distribution.yaml` 或 `openeuler/ros` 仓库的 `ros-projects.list` 里查包名、上游 git、版本。Version 取 ROS/Debian 发布版本去掉 `-N` 修订号（如 `16.0.4-1` → `Version: 16.0.4`，`Release: 1`）。
+   - 源码可取上游 git 对应 tag，或按 openEuler ROS SIG 的习惯取 Ubuntu 源池里的发布压缩包（`https://packages.ros.org/ros2/ubuntu/pool/main/<首字母>/` 的 `*.orig.tar.gz`）。解压后确认 `package.xml`、`LICENSE`、`CMakeLists.txt` / `setup.py`。
+   - 一个上游仓库含多个 ROS 包时（如 `common_interfaces` 仓库包含 `std-msgs`、`sensor-msgs` 等多个包），在同一个 `src-openeuler` 仓库里放多个 spec + `_multibuild`（见 4.2），或者拆成多个包仓库；单包仓库则只有一个 `<包名>.spec`。
+
+2. **读 `package.xml`，手工列出依赖**
+   - `buildtool_depend`（如 `ament_cmake`、`ament_cmake_ros`、`ament_python`）→ `BuildRequires: ros-humble-<名字>`。
+   - `build_depend`、`build_export_depend`、`depend` → `BuildRequires`；`exec_depend`、`depend` → `Requires`；`test_depend` → 只在 `%if 0%{?with_tests}` 下进 `BuildRequires`。
+   - 包名转换统一是下划线换连字符并加 `ros-humble-` 前缀：`rcl_yaml_param_parser` → `ros-humble-rcl-yaml-param-parser`。
+   - 非 ROS 依赖（`libusb`、OpenCV、`python3-numpy` 等）：用 `ros-porting-tools/legacy/bb_fix/pkg.remap` 把 Debian 包名映射到 openEuler 包名（如 `libopencv-dev` → `opencv-devel`），或在目标 chroot 里 `dnf provides 'pkgconfig(opencv4)'`、`dnf provides '*/xxx.h'` 确认。
+   - 每个包都要写 `BuildRequires: ros-%{ros_distro}-ros-workspace` 和 `Requires: ros-%{ros_distro}-ros-workspace`。如果依赖的 ROS 包或系统库在目标源里没有，必须先按同样流程把依赖包做出来（递归），否则构建根解析不过。
+
+3. **写 spec、准备 tarball 和补丁**
+   - 复制模板 `ros-porting-tools/legacy/template/cmake.spec`（C++/ament_cmake 包）或 `py.spec`（纯 Python 包），noetic 用 catkin 模板。
+   - 按 3.4 节的固定形态改：`%define RosPkgName <包名>`、`%define ros_distro humble`、`Name: ros-%{ros_distro}-%{RosPkgName}`、Version/Release、License、Summary/description（抄 `package.xml`）、Source0；头部关闭 `/opt/ros` 下文件的自动 provides/requires 扫描并去掉 `brp-python-bytecompile`；`Provides: %{name}-devel/-doc/-runtime`；`%build` 先 `source /opt/ros/humble/setup.sh`，用 `%cmake3 -DCMAKE_INSTALL_PREFIX=/opt/ros/humble -DAMENT_PREFIX_PATH=/opt/ros/humble -DCMAKE_PREFIX_PATH=/opt/ros/humble ...`；`%install` 用 `%make_install`；`%files` 写 `/opt/ros/humble`。
+   - 上游代码需要修构建问题时打 `*.patch` 并写进 spec 的 `PatchN`/`%autosetup`；批量脚本里的 `package_fix/`（改源码）、`spec_fix/`（增删依赖）只是这些人工改动的存档形式。
+
+4. **在个人仓库里手工验证（不碰制品仓）**
+   - 把 spec、tarball、patch 放进自己的 git 仓库（目录照 src-openeuler 的布局摆），有两种官方验证方式：
+     - **EUR**（ROS SIG《EUR工具的使用》）：新建项目 → 选 openEuler 24.03-LTS 和 x86_64/aarch64 → 在项目外部源（`additional_repos`）里加 ROS 基座源，官方源为 `https://eulermaker.compass-ci.openeuler.openatom.cn/api/ems2/repositories/openEuler_24.03_LTS_Epol_Multi-Version_ROS_humble/$basearch`（SIG 测试源更新更快）→ `Packages → new package → SCM`，填 `clone_url`、`committish`、`spec`、`subdirectory`（一个 Package 只打一个 spec，多 spec 建多个 Package）→ Rebuild → 在 `Builds` 看日志 → 成功后下载项目 repo 配到本机 `dnf install` 冒烟。
+     - **EulerMaker**（ROS SIG《EulerMaker工具的使用》）：从公有工程 `openEuler_24.03_LTS_Epol_Multi-Version_ROS_humble` 继承建自己的私有工程，添加包时选 `humble` 分支，增量构建看日志；成功后下载 RPM。
+   - 修到目标版本和双架构都构建通过、安装后 `source /opt/ros/humble/setup.sh` 冒烟正常为止。
+
+5. **提交到社区**
+   - **新包**：在 `openeuler/community` 提 PR（或按 1.4 节的"创建仓库申请"Issue），在 `sig/sig-ROS/src-openeuler-sig/<首字母>/<仓库名>.yaml` 登记 `name`/`description`/`upstream`/`branches`，并挂到 `sig/sig-ROS/sig-info.yaml` 的 repositories 列表。合入后建 `src-openeuler/<仓库名>` 仓库和 yaml 里的各条分支，再把验证好的 spec/tarball/patch 推到对应分支（PR 目标分支按仓库约定，通常是 `humble` 或 `Multi-Version_...-Next`）。
+   - **已有包升级/新增版本**：fork `src-openeuler/<仓库名>`，改对应分支（`humble` → `Multi-Version_ros-humble_openEuler-24.03-LTS-Next` → `...-24.03-LTS`）的 spec/tarball/changelog，向制品仓提 PR；合入后由官方 EulerMaker 构建并随版本发布到 `EPOL/multi_version/ROS/`。
+   - 个人贡献走 1.4 节的 A→B→C：先个人仓库 + EUR 验证，再提制品仓 PR，合入后走官方构建。下面的批量脚本为了效率会在第 6、7 步直接推制品仓再在 EulerMaker 子工程验证，个人单包不建议照搬。
+
+#### 3.3.2 脚本批量做法：ROS SIG 的 ros-porting-tools
+
+ROS SIG 用 `ros-porting-tools`（本机 `legacy/` 目录即该工具）批量完成"上游 → spec → src-openeuler 仓库 → EulerMaker"，全程是脚本，不含 AI：
 
 1. **拉清单**：`get-repo-list.sh` 解析 rosdistro 状态页/`ros-projects.list`，得到每个包的 git 地址、分支、Debian 风格版本（如 `1.2.1-1`），生成 `ros.repos`。
 2. **下载源码**：`vcs import src < ros.repos`，按仓库批量 clone。
@@ -389,7 +428,7 @@ ROS SIG 用 `ros-porting-tools`（本机 `legacy/` 目录即该工具）批量�
 7. **构建**：在 EulerMaker 上继承 `openEuler_24.03_LTS_Epol_Multi-Version_ROS_humble` 工程建子工程，按分支添加包，增量构建；依赖闭环后发布到 EPOL 的 ROS 目录。
 8. **维护**：`openeuler-ros-upgrader` 做升级、构建、开发板验证和 PR。
 
-> 这套 legacy 批处理把第 6、7 步连在一起：直接在制品仓建分支、推 spec，再在 EulerMaker 子工程里构建验证并发布。个人贡献单个包时，可以按 1.4 节的 A→B→C 顺序，先在 EUR 里用个人仓库把 spec 跑通（ROS SIG 的《EUR工具的使用》文档就是这种做法），再把验证好的 spec/补丁推到制品仓的 `Multi-Version_*` 分支。
+官方文档位于 `atomgit.com/openeuler/ros` 的 `docs/source/how-to-contribute/`：`ros_porting_tools.md`（上述脚本）、`ROS-SIG-EUR-package-process.md`（EUR 手工操作与批量脚本示例）、`eulermaker.md`（EulerMaker 手工操作）、`become_contributor.md`（CLA 与贡献流程）。
 
 每个包的 `community` yaml 固定含一组分支：`master` → `humble` → `Multi-Version_ros-humble_openEuler-22.03-LTS-Next` → `…-22.03-LTS-SP2/SP4` → `…-24.03-LTS-Next` → `…-24.03-LTS`；同时支持 ROS1 的包还有 `noetic` → `Multi-Version_ros-noetic_openEuler-24.03-LTS-Next` → `…-24.03-LTS`。yaml 里没有任何 jazzy/iron/kilted 分支，说明 ROS SIG 目前只维护 humble 和 noetic 两个发行版。`upstream` 字段多指向 Ubuntu pool 地址。
 
