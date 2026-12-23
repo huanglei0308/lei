@@ -1,4 +1,4 @@
-# 没有 AI 引包：软件包是如何进入 openEuler 的
+# openEuler 软件包引入梳理
 
 - 日期：2026-12-22
 - 范围：C/C++、Python、Java、Go、Rust、Node.js 六类语言包，ROS 包，单仓多子包，以及"构建要准备什么、产出什么"
@@ -81,9 +81,9 @@ community/sig/<SIG 名>/sig-info.yaml（或 OWNERS）               ← 把 src-
 | 可选功能 | `Recommends:/Suggests:/Supplements:/Enhances:` | 插件、addon 类 |
 | 虚拟能力 | `pkgconfig(foo)`、`mvn(g:a)`、`npm(name)`、`perl(strict)`、`dist(foo)` | 由依赖生成器自动产出或手工声明，是跨语言"按能力依赖"的标准写法 |
 
-#### “子包对主包”是什么意思
+#### 子包对主包的依赖
 
-一个 spec 一次构建可以切出多个 RPM。以 `src-openeuler/zlib` 的 spec 为例（节选）：
+一个 spec 可以切出多个 RPM，以 `src-openeuler/zlib` 的 spec 为例：
 
 ```spec
 Name:             zlib
@@ -104,11 +104,11 @@ Requires:         minizip = %{version}-%{release}
 Requires:         %{name}-devel = %{version}-%{release}
 ```
 
-- `Name:` 对应的 `zlib` 是**主包**；`%package devel` 定义的 `zlib-devel`、`%package -n minizip` 定义的 `minizip` 都是**子包**（不写 `-n` 时子包全名为 `<主包名>-<子包名>`）。它们来自同一个源码包、同一次 `%build`，但**打包成彼此独立的 RPM**，安装、升级由 dnf 分别处理。
-- 用户在只装 `zlib-devel`（比如编译某个 C 程序）时，dnf 只看到一个 `zlib-devel` RPM，不会自动知道它还需要运行库 `zlib`——除非 `zlib-devel` 自己声明依赖。所以子包里写 `Requires: %{name} = %{version}-%{release}`，展开就是 `Requires: zlib = 1.4-1`。
-- **为什么必须写 `= %{version}-%{release}`**：RPM 里裸写 `Requires: zlib` 等价于“任意版本都满足”。假如 `zlib` 已经升到 1.4-2，而 `zlib-devel` 还停在 1.4-1，devel 里的头文件、pkgconfig、静态库就可能和主包里的动态库对不上，编译或运行直接失败。把版本和发行号一起锁死，等于把同一批次构建出来的 RPM 焊在一起，`dnf` 升级时必须成对升级。
-- 依赖方向是**子包 → 主包**（`zlib-devel → zlib`），主包反过来不依赖子包，否则形成循环。子包之间也可以互相依赖，如 `minizip-devel` 同时依赖 `minizip` 和 `zlib-devel`。
-- 架构相关的子包常写成 `Requires: %{name}%{?_isa} = %{version}-%{release}`，额外锁定同一 CPU 架构（x86_64 的 devel 不会配到 i686 的主包）；`BuildArch: noarch` 的包不能加 `%{?_isa}`。社区规范把“子包依赖主包必须写完整 `%{version}-%{release}`”列为检查项，原因就是防止单包升级造成版本错配。
+`Name:` 对应的 `zlib` 是主包，`%package devel` 定义的 `zlib-devel`、`%package -n minizip` 定义的 `minizip` 都是子包（不写 `-n` 时，子包全名是 `<主包名>-<子包名>`）。它们来自同一个源码包、同一次 `%build`，但打包成彼此独立的 RPM，安装和升级由 dnf 分别处理。
+
+只装 `zlib-devel` 编译程序时，dnf 不会自动知道还需要运行库 `zlib`，除非子包自己声明。`Requires: %{name} = %{version}-%{release}` 展开后就是 `Requires: zlib = 1.4-1`，把子包锁在同一次构建的主包版本上。如果只写 `Requires: zlib`，RPM 会认为任意版本都满足；当 zlib 已经升到 1.4-2、zlib-devel 还停在 1.4-1 时，devel 里的头文件、pkgconfig、静态库就可能和主包里的动态库对不上，编译或运行会直接出错。把版本和发行号写全，dnf 升级时就必须成对升级。
+
+依赖方向通常是子包依赖主包，主包不反过来依赖子包，否则会形成循环。子包之间也可以互相依赖，比如 `minizip-devel` 同时依赖 `minizip` 和 `zlib-devel`。架构相关的子包常写成 `Requires: %{name}%{?_isa} = %{version}-%{release}`，额外锁定同一 CPU 架构；`BuildArch: noarch` 的包不能加 `%{?_isa}`。社区规范把“子包依赖主包必须写完整版本”列为检查项，就是为了避免单包升级造成版本错配。
 
 规范里还有几条与语言包强相关的硬规定：
 
@@ -117,7 +117,7 @@ Requires:         %{name}-devel = %{version}-%{release}
 - 不允许直接禁用 debuginfo；不允许跳过 `make test`/`%check`。
 - 不能依赖"命令"或"文件"，要转成提供它的 RPM 名。
 
-### 1.4 一个人把包引入 openEuler 的完整流程（无 AI）
+### 1.4 一个人把包引入 openEuler 的完整流程
 
 **A. 开发与自验证（在个人仓库，不碰制品仓）**
 
@@ -238,15 +238,13 @@ xmvn 的依赖生成器会自动从 pom 推出 `mvn(...)` 形式的 `Requires`�
 
 **EUR 上怎么提交**：没有 Maven 来源类型；写好 spec 后走 SCM 或 SRPM。
 
-**为什么"BuildRequires 写全"就能离线构建**：
+这里要分清 Maven 自己的依赖解析和 RPM 的构建依赖。上游项目里，tarball 通常只有源码和 `pom.xml`，pom 只写坐标、不带 jar，直接运行 `mvn` 就会按坐标去 Maven Central 或 pom 里配置的仓库下载到 `~/.m2/repository`。
 
-1. **上游 `mvn` 默认联网**：tarball 里只有源码和 `pom.xml`，pom 只写了依赖坐标，没有 jar。`mvn` 默认按这些坐标去 Maven Central / 项目仓库下载到 `~/.m2/repository`，所以上游构建需要网络。
-2. **RPM 构建把这一步换成 dnf 装 RPM**：`BuildRequires: mvn(org.apache.commons:commons-lang3)` 是 RPM 的虚拟能力名，不是 Maven 的坐标查询。openEuler 仓库里的 Java 依赖 RPM（如 `apache-commons-lang3`）打包时由 xmvn 生成 `Provides: mvn(org.apache.commons:commons-lang3) = ...`，安装后把 jar/pom 按 Maven 仓库布局放进 `/usr/share/maven-repo`（`/usr/share/java` 下是符号链接等入口）。`mock`/`EulerMaker` 准备构建根时，dnf 根据 `BuildRequires` 把这些 RPM 装进 chroot。
-   - **这些依赖 RPM 从哪里来**：它们来自构建环境启用的 dnf 仓库，是社区从 `src-openeuler` 对应源码包构建并发布的普通二进制 RPM，不是从 Maven Central 取得。本地 mock 的仓库地址写在 `/etc/mock/openeuler-24.03_LTS-x86_64.cfg` 引用的模板（如 `templates/openeuler-24.03.tpl`）的 `[OS]`、`[everything]`、`[EPOL]`、`[update]`、`[EPOL-update]` 等段的 `baseurl`（社区镜像或 `repo.openeuler.org`）；EUR 用数据库里的 mock 模板并叠加项目 `additional_repos`（如 ROS SIG 测试源）；EulerMaker 用工程选择的 openEuler 版本仓加工程自身构建产出的仓库。dnf 在这些仓库的元数据里搜哪个 RPM 提供 `mvn(...)`，然后下载、安装进 chroot。
-   - **仓库里没有怎么办**：`dnf repoquery --whatprovides 'mvn(org.apache.commons:commons-lang3)'` 查不到，就说明这个 Java 库还没被 openEuler 打包。必须先按同样流程把该依赖做成 RPM（递归解决它自己的依赖），先放进 EUR 项目的 `additional_repos` 或 EulerMaker 同一工程构建出可用源，或等它合入官方仓库后，再构建上层包——Java 引包的大部分工作量就在这里。
-3. **`%mvn_build` 默认就是离线的**：openEuler 的 javapackages 中 `%mvn_build` 实际执行 `xmvn --batch-mode --offline`（除非显式 `%mvn_build -b` 或 `%global xmvn_bootstrap 1`）。XMvn 接管了 Maven 的依赖解析，从系统仓库（即 RPM 装进去的 `/usr/share/maven-repo`）按坐标找 jar/pom，`--offline` 禁止远端下载。所以只要依赖 RPM 已在 chroot 里，Maven 完全不需要联网。
-4. **"写全"的标准**：构建期间 Maven 需要的**全部**坐标都要有对应 RPM 提供并写进 `BuildRequires`，包括直接依赖、传递依赖、用到的 Maven 插件、parent POM，以及启用测试时的测试依赖。少一个，xmvn 离线解析就失败（`Could not resolve dependencies ... in offline mode`）；`BuildRequires` 里写了但仓库无 RPM 提供，则在准备构建根阶段就报 `nothing provides mvn(...)`。
-5. **本地能过、官方门禁不过的常见原因**：mock chroot 和 EUR builder 允许网络，可以用 bootstrap 模式（`%mvn_build -b`）临时从 Maven Central 下载缺失坐标，本地构建因此通过；官方 EulerMaker 离线，bootstrap 无法联网，缺失的坐标全部暴露。上游 javapackages 还提供 `xmvn-builddep`，可从一次成功构建留下的 `.xmvn-builddep` 列出大部分依赖坐标，再人工补插件、parent POM 和测试依赖。
+RPM 构建不走这条路。spec 里的 `BuildRequires: mvn(org.apache.commons:commons-lang3)` 是 RPM 的虚拟能力名，不是让 Maven 去查坐标。openEuler 仓库里的 Java 依赖 RPM（例如 `apache-commons-lang3`）打包时会生成 `Provides: mvn(org.apache.commons:commons-lang3) = ...`，安装后把 jar、pom 按 Maven 仓库布局放到 `/usr/share/maven-repo`（`/usr/share/java` 下是符号链接等入口）。mock 或 EulerMaker 准备 chroot 时，dnf 根据 `BuildRequires` 找到并装上这些 RPM。它们都是社区从 `src-openeuler` 对应源码包构建出来的普通二进制 RPM，放在构建环境启用的仓库里：本地 mock 看 `/etc/mock/openeuler-24.03_LTS-x86_64.cfg` 引用的模板里 `[OS]`、`[everything]`、`[EPOL]`、`[update]` 等段的 `baseurl`（社区镜像或 `repo.openeuler.org`）；EUR 用数据库里的 mock 模板再加项目的 `additional_repos`；EulerMaker 用工程选择的版本仓和工程自己构建出来的仓库。用 `dnf repoquery --whatprovides 'mvn(org.apache.commons:commons-lang3)'` 可以查某个坐标有没有对应的 RPM，查不到就说明这个 Java 库还没被 openEuler 打包，得先把依赖做成 RPM（递归处理它自己的依赖），在 EUR 的 `additional_repos` 或 EulerMaker 同一工程里构建出可用源，或者等它合入官方仓库后再做上层包。Java 引包的大部分工作量都在这里。
+
+依赖装好之后，`%mvn_build` 实际执行的是 `xmvn --batch-mode --offline`（除非显式 `%mvn_build -b` 或 `%global xmvn_bootstrap 1`）。XMvn 接管了 Maven 的依赖解析，从 RPM 装进 `/usr/share/maven-repo` 的文件里按坐标找 jar 和 pom，`--offline` 禁止访问远端，所以构建不需要联网。前提是构建期间需要的坐标都齐了：直接依赖、传递依赖、用到的 Maven 插件、parent POM，开启测试时还有测试依赖。少一个，xmvn 会报 `Could not resolve dependencies ... in offline mode`；`BuildRequires` 写了坐标但仓库里没有对应 RPM，则在 dnf 准备构建根时就报 `nothing provides mvn(...)`。
+
+本地 mock 和 EUR builder 有网络，可以用 bootstrap 模式（`%mvn_build -b`）临时从 Maven Central 下载缺失依赖，所以本地可能能过；EulerMaker 离线，这些缺口会全部暴露。javapackages 还带了 `xmvn-builddep`，可以从一次成功构建留下的 `.xmvn-builddep` 列出大部分依赖坐标，插件、parent POM 和测试依赖还要人工补。
 
 **常见坑**：`%mvn_install` 后 `.mfiles` 为空（pom 模块没被 xmvn 识别）；一个 tarball 含多个子模块，需要用 `%pom_disable_module` 砍掉或分别打包；javadoc 子包漏 `%doc LICENSE`；漏写依赖坐标在 EulerMaker 上报离线解析失败，写错坐标名报 `nothing provides mvn(...)`。
 
@@ -271,13 +269,11 @@ make
 install -p -m 755 bin/* $RPM_BUILD_ROOT/%{_bindir}/
 ```
 
-**补充：vendor 与 Go 依赖**
+**vendor 和 Go 依赖的关系**：正常 Go modules 模式下，`go.mod` 记模块路径和依赖版本，`go.sum` 记校验和；`go build` 在本机模块缓存（`$GOPATH/pkg/mod`）里找不到依赖时，会通过 `GOPROXY`（默认 `proxy.golang.org`）下载。`go mod vendor` 则把构建需要的依赖源码按模块路径复制到模块根目录的 `vendor/` 下，并生成 `vendor/modules.txt` 记录选中的模块、版本和包。Go 1.14 起，存在 `vendor/` 且 `modules.txt` 与 `go.mod` 一致时，默认就走 vendor 模式（等价于 `-mod=vendor`），不访问网络，也不经过 GOPROXY；也可以在命令里显式加 `-mod=vendor` 或 `GOFLAGS=-mod=vendor`。
 
-- 正常 Go modules 模式：`go.mod` 记模块路径和依赖版本，`go.sum` 记校验和；`go build` 在本机模块缓存（`$GOPATH/pkg/mod`）里找不到依赖时，通过 `GOPROXY`（默认 `proxy.golang.org`）下载。这是上游开发者的默认体验。
-- `vendor/`：`go mod vendor` 把构建所需依赖源码按模块路径复制到模块根目录的 `vendor/` 下，并生成 `vendor/modules.txt` 记录选中的模块、版本和包。Go 1.14 起，若存在 `vendor/` 且 `modules.txt` 与 `go.mod` 一致，默认使用 vendor 模式（等价于 `-mod=vendor`），此时不访问网络、不经过 GOPROXY；也可以在构建命令里显式加 `-mod=vendor` 或 `GOFLAGS=-mod=vendor`。
-- **openEuler 为什么以 vendor 为标准解法**：Go 模块依赖没有 RPM 化，`BuildRequires` 无法表达模块坐标；24.03 也没有 `go-rpm-macros`（`go2rpm`/`%gobuild`）体系；官方 EulerMaker 构建环境离线。把依赖 vendor 进源码 tarball 后，spec 只需声明 `BuildRequires: golang`（以及 CGO 需要的头文件、静态库包），Go 侧依赖全随源码走。
-- **代价**：tarball 变大；第三方代码进入仓库，要核对各依赖的许可证并写进 `License:`，升级时要人工关注依赖库的 CVE；每次升级都要重新 `go mod vendor` 重打 tarball。`GO111MODULE=off` 是 containerd 这类按 GOPATH 布局构建的既有 spec 的写法——把源码链接到 `$GOPATH/src/<import path>`，GOPATH 模式下源码目录里的 `vendor/` 照样生效；新包若构建系统支持 Go modules，用 `GO111MODULE=on` + `-mod=vendor` 更直接，但 openEuler 现有 spec 常沿用 GOPATH 写法。
-- **验证 vendor 是否完整**：在无网环境执行 `GOPROXY=off go build -mod=vendor ./...`，能编过才算完整；缺模块会直接报找不到模块/包。
+openEuler 用 vendor 是因为 Go 模块依赖没有 RPM 化，`BuildRequires` 没法表达模块坐标，24.03 也没有 `go-rpm-macros`（`go2rpm`、`%gobuild`）体系，官方 EulerMaker 构建环境又离线。把依赖 vendor 进源码 tarball 后，spec 只需要声明 `BuildRequires: golang`（以及 CGO 需要的头文件、静态库包），Go 侧依赖全随源码走。代价是 tarball 变大，第三方代码进了仓库，要核对各依赖的许可证并写进 `License:`，升级时还得人工关注依赖库的 CVE。
+
+`GO111MODULE=off` 是 containerd 这类按 GOPATH 布局构建的既有 spec 的写法：把源码链接到 `$GOPATH/src/<import path>`，GOPATH 模式下源码目录里的 `vendor/` 照样生效。新包如果构建系统支持 Go modules，用 `GO111MODULE=on` 加 `-mod=vendor` 更直接，但 openEuler 现有 spec 常沿用 GOPATH 写法。要确认 vendor 完整，可以在无网环境跑 `GOPROXY=off go build -mod=vendor ./...`，缺模块会直接报找不到模块或包。
 
 **依赖怎么写**：spec 里只有 `BuildRequires: golang`（加上 CGO 需要的 `glibc-static`、`btrfs-progs-devel` 之类），Go 模块级别的依赖**不在 spec 里体现**，全部藏在 tarball 的 `vendor/` 里。升级一个 Go 应用 = 重新 `go mod vendor` 后重打 tarball，并在 changelog 里说明。
 
@@ -376,49 +372,36 @@ cp -pr bin package.json semver.js %{buildroot}%{nodejs_sitelib}/semver
 
 一句话：**openEuler 对 ROS 的支持是"SIG 维护、EPOL 多版本发布、双架构、覆盖核心与常用包、长尾靠社区增量补"的状态；不是完整发行版级的 ROS 支持。**
 
-### 3.3 一个人把 ROS 包引入 openEuler 的流程（ROS SIG 官方做法：ros-porting-tools 批量）
+### 3.3 一个人把 ROS 包引入 openEuler 的流程
 
-先回答"ROS SIG 官方是不是用脚本批量做的"：**是**。ROS SIG 官方文档 `ros_porting_tools.md` 明确把 `ros-porting-tools` 定位为 "由 niutao 老师开发、ROS sig 负责维护更新的批量化开源打包工具"，官方流程就是跑这套脚本；实际 `src-openeuler` 里 ROS 包的 spec changelog 普遍是 `- Autogenerated by ros-porting-tools`，`community/sig/sig-ROS/src-openeuler-sig/` 下的 710 个仓库 yaml 也由 `create-ros-yaml-for-gitee.sh` 批量生成。官方做法概括为：**脚本批量生成仓库/spec → 人工补丁与 spec 修正 → EulerMaker 构建与修复 → 发布和维护**，全程没有 AI。
-
-我们 AI 引包里的 `ros-batch-import` 技能、`analyze_ros_deps.py`、`spec-rules-ros.md` 是后来对这条官方流程的自动化包装，不是 ROS SIG 官方工具，也不是引入 ROS 包的必要环节。
+ROS SIG 官方是用 `ros-porting-tools` 脚本批量做引入的。官方文档 `openeuler/ros` 的 `docs/source/how-to-contribute/ros_porting_tools.md` 把这个工具称为 ROS SIG 负责维护的批量打包工具，给出了从解析包列表到生成 spec 的脚本顺序；`src-openeuler` 里 ROS 包的 spec 中，changelog 多数写着 `- Autogenerated by ros-porting-tools`，`community/sig/sig-ROS/src-openeuler-sig/` 下的仓库 yaml 也是用 `create-ros-yaml-for-gitee.sh` 批量生成的。
 
 #### 3.3.1 官方批量流程（ros-porting-tools）
 
-准备：clone `https://atomgit.com/openeuler/ros-porting-tools`，工作目录是 `legacy/`；准备 `ros/<distro>/ros-projects.list`（可人工订正，另有 `ros-version-fix` 固定版本）、`bb_fix/pkg.remap`（Debian 包名到 openEuler 包名映射），需要改上游源码或增删依赖时在 `package_fix/`、`spec_fix/` 里放修正；检查 `config` 里的 `ROS_DISTRO`、`OPENEULER_BASE_VERSION`、仓库域名等。
+先 clone `https://atomgit.com/openeuler/ros-porting-tools`，脚本都在 `legacy/` 下。需要准备 `ros/<distro>/ros-projects.list`（包名、仓库、版本，可人工订正；固定版本写 `ros-version-fix`）、`bb_fix/pkg.remap`（Debian 包名到 openEuler 包名的映射）。某个包需要改源码或增删依赖时，分别放到 `package_fix/`、`spec_fix/`。`config` 里的 `ROS_DISTRO`、`OPENEULER_BASE_VERSION` 和托管平台地址按目标改好。
 
-1. **拉清单**：`get-repo-list.sh` 解析 rosdistro 状态页/`ros-projects.list`，得到每个包的 git 地址、分支、Debian 风格版本（如 `1.2.1-1`），生成 `ros.repos`。
-2. **下载源码**：`vcs import src < ros.repos`，按仓库批量 clone 到 `src/`。
-3. **定位包**：`get-pkg-src.sh` 在每个仓库里按 `package.xml` 找到包目录，生成 `ros-pkg-src.list`（包名、路径、版本）。
-4. **抽依赖**：`get-pkg-deps.sh` 解析 `package.xml`，按 `buildtool/build/exec/test_depend` 分类，输出 `BuildRequires`、`Requires`、`test-BuildRequires`、`ExtDeps`（非 ROS 的外部依赖，如 `libusb`、`opencv`）；再经 `pkg.remap` 把 Debian 包名映射为 openEuler 包名。
-5. **生成 spec 与源码包**：`gen-pkg-spec.sh` 按模板（`cmake.spec` / `py.spec`）生成 `ros-<distro>-<包名>.spec`、tarball，以及 src-openeuler 风格的仓库目录（默认输出到 `output/ros-repo/`）；对同一仓库内的多个包生成 `_multibuild`（OBS/EulerMaker 的"多 flavor"机制）。针对特定包的修正来自 `package_fix/`（改源码）和 `spec_fix/`（增删依赖）。
-6. **建仓并推送**：`create-ros-projects-in-gitee.sh` 按 `create-ros-yaml-for-gitee.sh` 生成的 yaml 在 community 里登记（现在放在 `sig/sig-ROS/src-openeuler-sig/`）、在 `src-openeuler` 建仓，`push-projects-to-gitee.sh` 推到 `Multi-Version_ros-humble_openEuler-<版本>` 分支。脚本名里的 gitee 是迁移前的叫法，目标平台现在是 AtomGit。
-7. **构建**：在 EulerMaker 上继承 `openEuler_24.03_LTS_Epol_Multi-Version_ROS_humble` 工程建子工程，按分支添加包，增量构建；构建失败看日志修 spec/补丁，依赖闭环后发布到 EPOL 的 ROS 目录。
-8. **维护**：`openeuler-ros-upgrader` 做升级、构建、开发板验证和 PR。
+1. **拉清单**：`get-repo-list.sh` 解析 `ros-projects.list` / rosdistro 状态页，生成 `ros.repos`，里面是每个包的 git 地址、分支和 Debian 风格版本（如 `1.2.1-1`）。
+2. **下载源码**：`vcs import src < ros.repos`。
+3. **定位包目录**：`get-pkg-src.sh` 在每个仓库里按 `package.xml` 找到包所在子目录，输出 `ros-pkg-src.list`。
+4. **抽依赖**：`get-pkg-deps.sh` 解析 `package.xml`，按 `buildtool/build/exec/test_depend` 分类，生成 `BuildRequires`、`Requires`、`test-BuildRequires`；不在 ROS 列表里的依赖进 `ExtDeps`（如 `libusb`、`opencv`），再通过 `pkg.remap` 换成 openEuler 包名。
+5. **生成 spec 和源码包**：`gen-pkg-spec.sh` 用 `legacy/template/{cmake.spec,py.spec}` 生成 `ros-<distro>-<包名>.spec`、tarball 和 src-openeuler 风格的目录（默认在 `output/ros-repo/`）。同一仓库有多个包时会生成 `_multibuild`，这是 OBS/EulerMaker 的多 flavor 机制。前面 `package_fix` 和 `spec_fix` 的内容会在这里合进 spec。
+6. **建仓并推送**：`create-ros-projects-in-gitee.sh` 根据 `create-ros-yaml-for-gitee.sh` 生成的 yaml 在 community 登记（现在放在 `sig/sig-ROS/src-openeuler-sig/`），在 `src-openeuler` 建仓，`push-projects-to-gitee.sh` 推送到对应分支。脚本名里的 gitee 是迁移前留下的名字，现在实际操作的是 AtomGit。
+7. **构建**：在 EulerMaker 上从公有工程 `openEuler_24.03_LTS_Epol_Multi-Version_ROS_humble` 派生一个子工程，按分支添加包做增量构建。失败就看日志改 spec 或补丁，依赖都齐了再发布到 EPOL 的 ROS 目录。
+8. **升级维护**：`openeuler-ros-upgrader` 负责升级、构建、开发板验证和提 PR。
 
-官方文档位于 `atomgit.com/openeuler/ros` 的 `docs/source/how-to-contribute/`：`ros_porting_tools.md`（上述脚本）、`ROS-SIG-EUR-package-process.md`（EUR 手工操作与批量脚本示例）、`eulermaker.md`（EulerMaker 手工操作）、`become_contributor.md`（CLA 与贡献流程）。
+官方文档都在 `atomgit.com/openeuler/ros` 的 `docs/source/how-to-contribute/`：`ros_porting_tools.md` 讲上面这些脚本，`ROS-SIG-EUR-package-process.md` 讲 EUR 手工操作和批量提交示例，`eulermaker.md` 讲 EulerMaker 手工操作，`become_contributor.md` 讲 CLA 和贡献流程。
 
 每个包的 `community` yaml 固定含一组分支：`master` → `humble` → `Multi-Version_ros-humble_openEuler-22.03-LTS-Next` → `…-22.03-LTS-SP2/SP4` → `…-24.03-LTS-Next` → `…-24.03-LTS`；同时支持 ROS1 的包还有 `noetic` → `Multi-Version_ros-noetic_openEuler-24.03-LTS-Next` → `…-24.03-LTS`。yaml 里没有任何 jazzy/iron/kilted 分支，说明 ROS SIG 目前只维护 humble 和 noetic 两个发行版。`upstream` 字段多指向 Ubuntu pool 地址。
 
-#### 3.3.2 单个包不跑脚本时，人工展开这些步骤
+#### 3.3.2 只做一个包时的手工做法
 
-如果只做一个包或不想跑脚本，可以照 3.3.1 每一步手工替代（以 humble + openEuler 24.03-LTS 为例）：
+只引一个包时，不跑脚本也可以，按脚本对应的顺序手工做（以 humble + 24.03-LTS 为例）：
 
-0. **前置条件**：目标版本是 openEuler 24.03-LTS 的 `humble` 分支；除系统基础源外，构建还要依赖 ROS 基座（`ros-humble-ros-workspace`、`ament`、`rclcpp` 等），即官方 EPOL ROS 源或 ROS SIG 测试源（见 3.2）。已有官方仓库参考 `src-openeuler/rclcpp`（分支 `humble`、spec `rclcpp.spec`，产出的 RPM 名为 `ros-humble-rclcpp`）。
-
-1. **代替 `get-repo-list.sh` + `vcs import`**：在 `index.ros.org`、rosdistro `humble/distribution.yaml` 或 `openeuler/ros` 的 `ros-projects.list` 查包名、上游 git、版本。Version 取发布版本去掉 `-N` 修订号（如 `16.0.4-1` → `Version: 16.0.4`，`Release: 1`）。源码可取上游 git 对应 tag，或按 openEuler ROS SIG 的习惯取 Ubuntu 源池的发布压缩包（`https://packages.ros.org/ros2/ubuntu/pool/main/<首字母>/` 的 `*.orig.tar.gz`）。解压确认 `package.xml`、`LICENSE`、`CMakeLists.txt` / `setup.py`。
-2. **代替 `get-pkg-src.sh`**：一个上游仓库含多个 ROS 包时（如 `common_interfaces` 含 `std-msgs`、`sensor-msgs` 等），手动确认目标包的子目录；多个包可放同一 `src-openeuler` 仓库的多 spec + `_multibuild`（见 4.2），或拆成多个仓库。
-3. **代替 `get-pkg-deps.sh` + `pkg.remap`**：读 `package.xml`：
-   - `buildtool_depend`（`ament_cmake`、`ament_cmake_ros`、`ament_python` 等）→ `BuildRequires: ros-humble-<名字>`。
-   - `build_depend`、`build_export_depend`、`depend` → `BuildRequires`；`exec_depend`、`depend` → `Requires`；`test_depend` → 只在 `%if 0%{?with_tests}` 下进 `BuildRequires`。
-   - 名字统一下划线换连字符并加 `ros-humble-` 前缀：`rcl_yaml_param_parser` → `ros-humble-rcl-yaml-param-parser`。
-   - 非 ROS 依赖查 `bb_fix/pkg.remap`，或在目标 chroot 用 `dnf provides 'pkgconfig(opencv4)'`、`dnf provides '*/xxx.h'` 确认 openEuler 包名。
-   - 每个包都写 `BuildRequires`/`Requires: ros-%{ros_distro}-ros-workspace`；目标源里缺的依赖包先按同样流程递归引入。
-4. **代替 `gen-pkg-spec.sh`**：复制 `ros-porting-tools/legacy/template/cmake.spec`（C++/ament_cmake）或 `py.spec`（纯 Python），noetic 用 catkin 模板；按 3.4 节改 `RosPkgName`、`ros_distro`、Name、Version/Release、License、Summary/description、Source0、依赖、`Provides: -devel/-doc/-runtime`、`%build` source `/opt/ros/humble/setup.sh` + `%cmake3 -DCMAKE_INSTALL_PREFIX=/opt/ros/humble ...`、`%files /opt/ros/humble`。需要改上游时打 `*.patch` 写进 spec。
-5. **代替建仓脚本的验证环节**：把 spec、tarball、patch 放个人 git 仓库，用 EUR 或 EulerMaker 手工构建：EUR 建项目、选 24.03-LTS 与双架构、外部源加 ROS 基座源、SCM 加包指定 `spec`/`subdirectory` 后 Rebuild 看日志；EulerMaker 则从公有工程 `openEuler_24.03_LTS_Epol_Multi-Version_ROS_humble` 派生私有工程加包选 `humble` 分支增量构建。成功后下载 repo/RPM 安装冒烟。
-6. **代替 `create-ros-projects-in-gitee.sh` / `push-projects-to-gitee.sh`**：向 `openeuler/community` 提 PR（或创建仓库申请 Issue），在 `sig/sig-ROS/src-openeuler-sig/<首字母>/<仓库名>.yaml` 登记并挂到 `sig-info.yaml`；合入后把 spec/tarball/patch 推到 `src-openeuler/<仓库名>` 的对应分支。已有包升级则 fork 对应仓库改分支提 PR。
-7. **代替 EulerMaker 批量构建**：合入后由官方 EulerMaker 工程构建，随版本发布到 `EPOL/multi_version/ROS/`；构建失败按日志修 spec/补丁。
-
-个人只做一个包时，建议按 1.4 节 A→B→C 先在个人仓库 + EUR 验证再提 PR；3.3.1 的官方批量脚本为了效率会在第 6、7 步直接推制品仓再在 EulerMaker 子工程验证，批量场景才适合那样做。
+1. **找包和源码。** 在 `index.ros.org`、rosdistro `humble/distribution.yaml` 或 `openeuler/ros` 的 `ros-projects.list` 里查包名、上游仓库和版本。Version 取发布版本去掉 `-N` 修订号，例如 `16.0.4-1` 对应 `Version: 16.0.4`、`Release: 1`。源码可以从上游 git tag 取，也可以按 ROS SIG 的惯例从 `https://packages.ros.org/ros2/ubuntu/pool/main/<首字母>/` 取 `.orig.tar.gz`。解开后看 `package.xml`、`LICENSE`、`CMakeLists.txt` 或 `setup.py`。如果上游一个仓库含多个 ROS 包（`common_interfaces` 里就有 `std-msgs`、`sensor-msgs` 等十几个），可以在同一仓库放多个 spec 加 `_multibuild`（见 4.2），也可以拆成多个仓库。已有仓库可以对照 `src-openeuler/rclcpp`：`humble` 分支下是 `rclcpp.spec`，打出来的 RPM 名是 `ros-humble-rclcpp`。
+2. **从 `package.xml` 列依赖。** `buildtool_depend`（`ament_cmake`、`ament_cmake_ros`、`ament_python` 等）和 `build_depend`、`build_export_depend`、`depend` 进 `BuildRequires`；`exec_depend`、`depend` 进 `Requires`；`test_depend` 只在启用测试时放进 `%if 0%{?with_tests}`。名字统一把下划线换成连字符，再加 `ros-humble-` 前缀，例如 `rcl_yaml_param_parser` 变成 `ros-humble-rcl-yaml-param-parser`。非 ROS 依赖查 `bb_fix/pkg.remap`，也可以到目标 chroot 里用 `dnf provides 'pkgconfig(opencv4)'`、`dnf provides '*/xxx.h'` 这类命令确认。每个包都要写 `ros-%{ros_distro}-ros-workspace`，缺的依赖包按同样流程先引入。
+3. **写 spec 和补丁。** 从 `ros-porting-tools/legacy/template/cmake.spec`（C++/ament_cmake）或 `py.spec`（纯 Python）复制一份，noetic 用 catkin 模板，按 3.4 节改 `RosPkgName`、`ros_distro`、Name、Version/Release、License、描述、Source0、依赖、`Provides: -devel/-doc/-runtime`。构建部分先在 `%build` 里 source `/opt/ros/humble/setup.sh`，再用 `%cmake3 -DCMAKE_INSTALL_PREFIX=/opt/ros/humble ...`，`%files` 写 `/opt/ros/humble`。上游构建有问题就打 patch 写进 spec。
+4. **在个人仓库验证。** 把 spec、tarball、patch 放到自己的仓库，起一个 EUR 项目，选 24.03-LTS 的 x86_64/aarch64，在外部源（`additional_repos`）里加 ROS 基座源：官方源是 `https://eulermaker.compass-ci.openeuler.openatom.cn/api/ems2/repositories/openEuler_24.03_LTS_Epol_Multi-Version_ROS_humble/$basearch`，SIG 测试源更新更快。然后在 Packages 里用 SCM 加包，填 `clone_url`、`committish`、`spec`、`subdirectory`（一个 Package 只打一个 spec），Rebuild 后看日志，成功后用项目 repo 装一下冒烟。也可以用 EulerMaker：从公有工程 `openEuler_24.03_LTS_Epol_Multi-Version_ROS_humble` 继承私有工程，加包时选 `humble` 分支，增量构建。
+5. **提 PR 进社区。** 新包需要在 `openeuler/community` 提 PR（或者用创建仓库申请 Issue），在 `sig/sig-ROS/src-openeuler-sig/<首字母>/<仓库名>.yaml` 登记 `name`、`description`、`upstream`、`branches`，并挂到 `sig/sig-ROS/sig-info.yaml` 的 repositories。合入后建 `src-openeuler/<仓库名>`，再把 spec、tarball、patch 推到对应分支。已有包升级就直接 fork 仓库改分支提 PR。个人单包建议先个人仓库 + EUR 验证，再提 PR，合入后由官方 EulerMaker 构建，发布到 `EPOL/multi_version/ROS/`。
 
 ### 3.4 ROS spec 的固定形态
 
