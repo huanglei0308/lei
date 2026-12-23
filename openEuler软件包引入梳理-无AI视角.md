@@ -442,7 +442,7 @@ if [ -f "/opt/ros/%{ros_distro}/setup.sh" ]; then . "/opt/ros/%{ros_distro}/setu
 | 构建环境 | chroot 内安装 BuildRequires 即可 | 构建前 `source /opt/ros/humble/setup.sh`；需要**项目级外挂 ROS 基座源**（官方 EPOL ROS 源或 EulerMaker SIG 源）才能解析 `ros-humble-*` |
 | 构建系统依赖 | 装在 chroot 里 | 同样装在 chroot 里（通过外挂源），并靠 `setup.sh` 导入环境变量 |
 | 分支/发布 | `openEuler-<版本>`，进 OS/everything | `Multi-Version_ros-humble_<版本>`，进 `EPOL/multi_version/ROS/` |
-| 单仓多包 | 少见 | 常见，需要拆分成多个仓库/多个 spec，或用 `_multibuild` |
+| 单仓多包 | 少见 | 常见。官方做法是按上游源码仓库建一个 `src-openeuler` 仓库，里面放多个 `<包>.spec`、各自的 tarball 和一个 `_multibuild` 文件列出 flavor（如 `demos`、`ros2_controllers`），详见 4.2 |
 | EUR 提交方式 | 各语言自带来源 | SCM：一个 Package 对应一个 spec；同一仓库多个 spec 时建多个 Package 分别指定 `spec` 路径和 `subdirectory` |
 | EUR 项目配置 | 默认 chroot 源 | 必须在项目 `additional_repos` 加 ROS 基座源，否则 `nothing provides ros-humble-*` |
 
@@ -462,9 +462,14 @@ EUR 上 ROS SIG 的标准操作（`openeuler/ros` 的《EUR工具的使用》）
 
 社区原则是**"一个软件包来源一个社区"**，所以：
 
-- **拆仓拆包**：每个项目单独建 `src-openeuler/<包名>` 仓库、单独 spec、单独 tarball。ROS 就是这么做的：`ros2/demos` 一个仓库被拆成 `ros-humble-action-tutorials-cpp`、`ros-humble-action-tutorials-py`…几十个包；`ros-controls/ros2_controllers` 同理。`ros-porting-tools` 的 `get-pkg-src.sh` 专门负责在仓库里按 `package.xml` 定位每个包的子目录。
+- **拆仓拆包**：普通软件通常是一个项目建一个 `src-openeuler/<包名>` 仓库、一个 spec、一个 tarball。ROS 的多包仓库是个例外，仓库本身不拆，仍按上游源码仓库建一个 `src-openeuler/<上游仓库名>` 仓库，例如 `src-openeuler/demos`、`src-openeuler/ros2_controllers`、`src-openeuler/common_interfaces`（分支是 `humble`）。仓库里的内容举例：
+  - `ros2_controllers`：`ackermann-steering-controller.spec`、`admittance-controller.spec`、`diff-drive-controller.spec` 等二十来个 spec，以及每个包对应的 `ros-humble-<包名>_<版本>.orig.tar.gz`；一个根目录下的 `_multibuild`，内容是 `<multibuild><flavor>ackermann-steering-controller</flavor>...`。
+  - `demos`：`action-tutorials-cpp.spec`、`action-tutorials-py.spec`、`demo-nodes-cpp.spec` 等 spec 和 `<包名>-<版本>.tar.gz`，同样附带 `_multibuild`。
+  - `common_interfaces`：`std-msgs.spec`、`sensor-msgs.spec`、`geometry-msgs.spec` 等。
+  
+  每个 spec 只打一个包，`Name` 是 `ros-humble-<包名>`，`%files` 写 `/opt/ros/humble`；`_multibuild` 里的每个 `<flavor>` 对应同名 `.spec`，OBS/EulerMaker 按 flavor 逐个构建。`ros-porting-tools` 的 `get-pkg-src.sh` 负责在上游仓库里按 `package.xml` 找出各个包目录，`gen-pkg-spec.sh` 为每个包生成 spec 和 tarball，包数大于 1 时生成 `_multibuild`，只有 1 个包时把 `_multibuild` 删掉。
 - **聚合包例外**：确实需要合在一起时允许一个 spec 打多个上游（如 `xorg-x11-font-utils`），但 `Version` 由 maintainer 按社区惯例定，并在 PR 里说明理由。
-- **OBS/EulerMaker 的 `_multibuild`**：同一仓库、多个 spec 时，可以用 `_multibuild` 文件声明多个 `<flavor>`，每个 flavor 对应一个 spec 和一套源码目录，构建系统把它们当多个独立包并行构建。`ros-porting-tools` 的 `gen-pkg-spec.sh` 对多包仓库会自动生成它。这是 EulerMaker/OBS 侧的机制，**EUR/COPR 没有多 flavor 概念**。
+- **OBS/EulerMaker 的 `_multibuild`**：同一仓库、多个 spec 时，用 `_multibuild` 声明多个 `<flavor>`，每个 flavor 对应同名 `<flavor>.spec`，构建系统按 flavor 分别构建，结果当成多个独立包。ROS 的多包仓库就是用它把所有包挂在同一个 `src-openeuler` 仓库下。这是 EulerMaker/OBS 侧的机制，**EUR/COPR 没有多 flavor 概念**，在 EUR 上只能一个 spec 建一个 Package，见 4.3。
 
 ### 4.3 在 EUR 上处理一个仓库多个 spec
 
