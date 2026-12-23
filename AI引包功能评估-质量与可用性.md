@@ -21,11 +21,11 @@
 
 | 部分 | 内容 | 规模 |
 |---|---|---|
-| worker 核心 | `src/ai_importer/`，分 worker / jobs / orchestration / evaluation / catalog / dependencies / building / ros / archive / review / session / infra 等层 | 约 3 万行 Python |
-| skills | `build-rpm`（spec 生成与 SRPM）、`import-package-step`（单步执行器）、`ros-batch-import`、`review-rpm`、`archive-rpm-sources`、`pkg-introduce`（检查脚本） | 约 1.5 万行脚本，加 8 份语言规范 |
+| worker 核心 | `src/ai_importer/`，分 worker / jobs / orchestration / evaluation / catalog / dependencies / building / ros / archive / review / session / infra 等层 | 约 4.4 万行 Python |
+| skills | `build-rpm`（spec 生成与 SRPM）、`import-package-step`（单步执行器）、`ros-batch-import`、`review-rpm`、`archive-rpm-sources`、`pkg-introduce`（检查脚本） | 约 0.9 万行脚本，加 8 份语言规范 |
 | agents | `pkg-evaluator`、`pkg-builder`、`pkg-fixer`、`pkg-evaluate-analyzer`、`pkg-reviewer`、`pkg-feedback`、`resolve-upstream` | 7 份提示词，共约 1200 行 |
 | 前端 | 以 patch 形式注入上游 COPR 前端 | 21 个 patch |
-| 测试 | 单元测试加契约快照 | 5399 通过，25 失败 |
+| 测试 | 单元测试加契约快照 | 约 5.5 万行，5399 通过，25 失败 |
 
 大模型用的是 `deepseek-v4.1-flash`，所有 agent 共用。
 
@@ -161,6 +161,28 @@ ROS 批量有"预览确认"这一步，单包完全可以有同样的设计：sp
 - 实现已经迁到 `src/ai_importer/`，但 `SKILL.md` 和 agent 提示词仍然按 `skills/*/scripts/*.py` 的路径调用，靠 shim 转发。两套路径并存，新人容易改错地方。
 - `AGENTS.md` 有两份，worker 那份仍写着 `docker/importer-worker/worker.py`，实际入口已经是 `src/ai_importer/worker/`。
 - 安全方面，此前的一次安全评审指出任务接口不校验归属、job 里明文存 `copr_token`、`upstream_url` 不限主机等问题。现在 `ai_import_ownership.patch` 已经加了任务归属和提交人校验，token 和 URL 白名单这两项这次没有重新核对。
+
+### 7.1 哪些代码不是必须的
+
+代码量里有一部分是可以直接去掉或者换个设计就不用存在的。
+
+已经没有调用方的部分：
+
+- `archive/publish.py` 及配套的 `sync_rpms_to_repo.py`、`init_archive_repo.py`，约 1300 行加对应测试。这是早期"把 RPM 推到用户 git 仓库"的逻辑，现在的归档步骤只是复制 session 目录。
+- `review-rpm` 的 critique 阶段、`spec-review-rules.md` 和 `review/spec_review.py`。收尾规则里已经写明"跳过 critique，直接 feedback 到 summary"。
+- 本地 Docker 构建模式的残留：`building/inputs.py` 里的 `prepare_container`、`run_in_container`，各语言依赖分析器里的容器参数，评审规则里的"硬编码容器名"检查。构建早已全部在 COPR 完成。
+
+为补偿设计选择而存在的部分，换掉选择就能删掉：
+
+- `import-package-step` 这一层。supervisor 已经用 Python 决定了下一步动作，却把动作通过 `SV_*` 环境变量交给大模型，让大模型执行一段 bash 的 `case` 分支，再由 bash 启动子代理。为此配套了 33 个脚本，其中 `cli/` 下的 `read_session`、`read_gate_fields`、`read_build_result` 等只负责把 JSON 转成可以被 bash `eval` 的变量。改成 Python 直接按动作启动对应代理，这一层和"不要重复读 supervisor"之类的注意事项都不需要了。
+- 自制 tarball 带来的 `--transform`、`--hard-dereference`、解压目录名实测纪律、`%autosetup -n` 与包名解耦的检查，以及冒烟门禁里大量的"路径写错"案例。改用上游发布的 tarball 后，这些大多不再出现。
+- 用户手填包名带来的 `SRPM_NAME`、`expected_shape`、MISMATCH 计数和 `regenerate` 路由。包名改成系统推导、用户确认后，MISMATCH 这一整条路径可以删。
+- 多架构按架构分别修复的逻辑：修复计数按（包，架构）记、`skip_chroot`、`chroot-local` 和 `global` 两种影响面、增量重交。这一套是为了省下已经成功的架构的重建时间，如果统一全量重交，整套状态都可以去掉，代价是多架构任务多花构建时间。
+- 收尾阶段的 feedback、summary 两次大模型调用，加上提炼经验写进 `lessons` 文件的机制。经验注入对成功率的提升没有数据支撑，feedback 和 summary 可以合并成一次报告生成。
+- 两套源码定位逻辑：单包链的 `catalog/cascade.py`、`evaluation/check/source_download.py` 和 ROS 批量链的 `ros/fetch.py`、`ros/prep.py` 都在做"找到源码、找到参考仓、下载"这件事。
+- 20 个 `MAX_*` 类的预算和熔断常量，分属任务、步骤、修复、轮询、委托等不同层次，有几组是可以合并的。
+
+不建议动的部分：supervisor 状态机、脚本先行的分工、四级级联查找、依赖提供者校验、离线检查、ROS 模板和修正资产、提交前冒烟、CI 三项检查。这些各自解决一个真实出现过的问题，而且是产出质量的主要来源。
 
 ## 8. 优化建议
 

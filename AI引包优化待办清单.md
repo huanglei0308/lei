@@ -12,6 +12,17 @@
 - [ ] 4. 补丁文件规范检查。新增脚本：`.patch` 文件名符合 `PATCH-(BUGFIX|CVE|FEATURE)-内容`，spec 里 `PatchN` 编号连续，每个补丁文件都被 spec 引用；接入提交前门禁，与离线检查同级。`build-rpm` 规范同步改为"源码修改落成 `.patch` 文件，不在 `%prep` 里用 `sed` 改源码"。完成标准：命名不合规的补丁在提交 COPR 前被拦下。
 - [ ] 5. 任务记录保留期从 7 天延长到 14 天。前端 `_JOB_TTL`、worker `LOGS_TTL_SECONDS` 和 `SESSION_RETENTION_SECONDS` 的默认值一起改。完成标准：新建任务的 TTL 为 14 天。
 
+## 第二阶段之前可以穿插做：删减
+
+这几项不新增功能，只减少代码。第 2 项做完后随时可以开始，越早做，后面各项改动的范围越小。
+
+- [ ] 31. 删除没有调用方的代码。`archive/publish.py`、`sync_rpms_to_repo.py`、`init_archive_repo.py` 及其测试；`review-rpm` 的 critique 阶段、`spec-review-rules.md`、`review/spec_review.py`；`building/inputs.py` 的 `prepare_container`、`run_in_container` 和各依赖分析器里的容器参数；评审规则里的"硬编码容器名"检查。完成标准：全仓搜索不到对以上符号的引用，测试全绿。
+- [ ] 32. 去掉 `import-package-step` 的 bash 调度层。supervisor 决定动作后，由 Python 直接按动作启动对应代理（`pkg-evaluator`、`pkg-builder`、`pkg-fixer` 等），不再经过 `opencode run --command import-package-step`。删除该 skill 的 bash 分支和只做 JSON 到 bash 变量转换的 `read_*`、`print-summary` 脚本。完成标准：单包任务的每一步在时间线里仍然是"决策、动作、回写"三段，结果与改造前一致。
+- [ ] 33. 合并收尾的两次大模型调用。feedback 和 summary 合成一次报告生成，报告里保留原来的质量反馈和修复过程摘要两部分；经验提炼改为可选。完成标准：报告内容不减少，收尾只调用一次代理。
+- [ ] 34. 多架构修复改为统一全量重交。删除按（包，架构）计数的修复状态、`skip_chroot`、影响面判定和增量重交逻辑；某个架构连续失败达到上限时，整体按失败处理并在报告里注明是哪个架构。完成标准：单架构任务行为不变，多架构任务的修复状态文件只剩按包计数的一种。
+- [ ] 35. 合并两套源码定位逻辑。ROS 批量链的 `ros/fetch.py`、`ros/prep.py` 复用单包链的源码下载和参考仓查找，只保留 ROS 特有的清单解析、分支选择和修正资产应用。完成标准：下载源码的代码只有一份，ROS 批量的 `project.list` 内容与改造前一致。
+- [ ] 36. 收拢预算常量。把 20 个 `MAX_*` 归并为任务时长、单步失败、修复轮数、轮询四类，其余改为这四类的派生值，集中放在 `domain/policy.py`。完成标准：环境变量文档里列出的预算项不超过十个。
+
 ## 第二阶段：产出符合社区仓库要求
 
 目标是任务结束时能得到一个可以直接提 PR 的目录。顺序是先修源码来源，再做产物整理，最后改 PR 提交方式。
