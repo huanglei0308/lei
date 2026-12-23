@@ -271,13 +271,21 @@ make
 install -p -m 755 bin/* $RPM_BUILD_ROOT/%{_bindir}/
 ```
 
+**补充：vendor 与 Go 依赖**
+
+- 正常 Go modules 模式：`go.mod` 记模块路径和依赖版本，`go.sum` 记校验和；`go build` 在本机模块缓存（`$GOPATH/pkg/mod`）里找不到依赖时，通过 `GOPROXY`（默认 `proxy.golang.org`）下载。这是上游开发者的默认体验。
+- `vendor/`：`go mod vendor` 把构建所需依赖源码按模块路径复制到模块根目录的 `vendor/` 下，并生成 `vendor/modules.txt` 记录选中的模块、版本和包。Go 1.14 起，若存在 `vendor/` 且 `modules.txt` 与 `go.mod` 一致，默认使用 vendor 模式（等价于 `-mod=vendor`），此时不访问网络、不经过 GOPROXY；也可以在构建命令里显式加 `-mod=vendor` 或 `GOFLAGS=-mod=vendor`。
+- **openEuler 为什么以 vendor 为标准解法**：Go 模块依赖没有 RPM 化，`BuildRequires` 无法表达模块坐标；24.03 也没有 `go-rpm-macros`（`go2rpm`/`%gobuild`）体系；官方 EulerMaker 构建环境离线。把依赖 vendor 进源码 tarball 后，spec 只需声明 `BuildRequires: golang`（以及 CGO 需要的头文件、静态库包），Go 侧依赖全随源码走。
+- **代价**：tarball 变大；第三方代码进入仓库，要核对各依赖的许可证并写进 `License:`，升级时要人工关注依赖库的 CVE；每次升级都要重新 `go mod vendor` 重打 tarball。`GO111MODULE=off` 是 containerd 这类按 GOPATH 布局构建的既有 spec 的写法——把源码链接到 `$GOPATH/src/<import path>`，GOPATH 模式下源码目录里的 `vendor/` 照样生效；新包若构建系统支持 Go modules，用 `GO111MODULE=on` + `-mod=vendor` 更直接，但 openEuler 现有 spec 常沿用 GOPATH 写法。
+- **验证 vendor 是否完整**：在无网环境执行 `GOPROXY=off go build -mod=vendor ./...`，能编过才算完整；缺模块会直接报找不到模块/包。
+
 **依赖怎么写**：spec 里只有 `BuildRequires: golang`（加上 CGO 需要的 `glibc-static`、`btrfs-progs-devel` 之类），Go 模块级别的依赖**不在 spec 里体现**，全部藏在 tarball 的 `vendor/` 里。升级一个 Go 应用 = 重新 `go mod vendor` 后重打 tarball，并在 changelog 里说明。
 
 **工具链**：`golang` 1.21.4（24.03）。Fedora 的 `go2rpm`/`%gobuild`/`%goinstall`/`gofmt` 宏体系在 openEuler 里没有 `go-rpm-macros` 包，spec 样例也都走 GOPATH 写法。
 
 **EUR 上怎么提交**：SCM/SRPM。一个要点：tarball 必须**自带 vendor**，否则 mock 里 `go build` 会尝试联网拉模块；EUR builder 能联网时能过，但 EulerMaker 门禁会失败。
 
-**常见坑**：tarball 没 vendor；`GOFLAGS=-mod=vendor` 没设；CGO 依赖缺 `glibc-static`；架构相关用 `%ifarch`/`ExclusiveArch` 没写； `%global debug_package %{nil}` 滥用（社区规范不允许随意关 debuginfo）。
+**常见坑**：tarball 没 vendor，或 `vendor/modules.txt` 与 `go.mod` 不一致导致 Go 退回模块模式去联网；`GOFLAGS=-mod=vendor` / `GOPROXY=off` 没设，mock/EUR 有网时能过、EulerMaker 离线失败；CGO 依赖缺 `glibc-static`；架构相关用 `%ifarch`/`ExclusiveArch` 没写； `%global debug_package %{nil}` 滥用（社区规范不允许随意关 debuginfo）。
 
 ### 2.5 Rust
 
