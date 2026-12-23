@@ -517,6 +517,8 @@ mock 创建 chroot（按 openEuler 版本+架构，挂 OS/everything/EPOL/外挂
  → 退出 chroot，收集产物与日志
 ```
 
+`%install` 做的是把 `make install` 之类的结果装进 `%{buildroot}`，能验证上游安装步骤跑得通、文件能落进 buildroot 并在 `%files` 里收得到；它不是 RPM 可安装性验证。buildroot 里没有 rpm 数据库，这一步不解析 `Requires`、不跑 `%post`/`%preun` 脚本，也不检查和系统里已有包的文件冲突。打出来的 RPM 能不能装，要到干净 chroot 或目标系统上用 `dnf install <rpm>`（或装 EUR 项目 repo 里的包）真正安装后才算验证。
+
 ### 5.3 产出是什么
 
 **无论 EulerMaker 还是 EUR，一次构建的产物都是同一组东西：**
