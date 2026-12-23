@@ -246,6 +246,8 @@ RPM 构建不走这条路。spec 里的 `BuildRequires: mvn(org.apache.commons:c
 
 本地 mock 和 EUR builder 有网络，可以用 bootstrap 模式（`%mvn_build -b`）临时从 Maven Central 下载缺失依赖，所以本地可能能过；EulerMaker 离线，这些缺口会全部暴露。javapackages 还带了 `xmvn-builddep`，可以从一次成功构建留下的 `.xmvn-builddep` 列出大部分依赖坐标，插件、parent POM 和测试依赖还要人工补。
 
+**Gradle 的情况**：openEuler 仓库里有 `gradle` 包，24.03 到 25.09 的版本都是 `gradle-4.4.1`，另外有 `gradle-local-5.3.0` 和 `xmvn-connector-gradle`，仓库里也有配套的 `java-1.8.0-openjdk-devel`。Gradle 和 Maven 一样是 Java/JVM 项目的构建工具，项目用 `build.gradle`（Groovy 或 Kotlin DSL）描述构建任务和依赖，用插件扩展功能。javapackages 提供了 `%gradle_build` 宏，实际执行 `gradle-local --no-daemon`（没有开启 bootstrap 时加 `--offline`），也是通过 XMvn 从 RPM 装进 `/usr/share/maven-repo` 的 jar 里解析依赖，所以 BuildRequires 同样要人工列全。问题是 `gradle-4.4.1` 太老，基本只能跑 Java 8 时代的项目，现在常见的 Gradle 7/8 + Java 17/21 工程直接用不了，在 openEuler 上打这类包往往要先改构建脚本或升级 Gradle 本身。
+
 **常见坑**：`%mvn_install` 后 `.mfiles` 为空（pom 模块没被 xmvn 识别）；一个 tarball 含多个子模块，需要用 `%pom_disable_module` 砍掉或分别打包；javadoc 子包漏 `%doc LICENSE`；漏写依赖坐标在 EulerMaker 上报离线解析失败，写错坐标名报 `nothing provides mvn(...)`。
 
 ### 2.4 Go
