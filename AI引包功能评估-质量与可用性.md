@@ -3,7 +3,7 @@
 - 日期：2026-12-23
 - 评估对象：`copr_docker` 仓库 `main` 分支（提交 `57e5381`）中的 AI 引包功能，包括 `docker/ai-importer-worker/`（worker、skills、agents）和 `docker/frontend/files/` 里注入前端的 AI 引包相关 patch
 - 对照基线：《openEuler 软件包引入梳理》里描述的人工引入流程和社区对仓库、spec 的要求
-- 方法：通读 worker 的编排代码、6 个 skill 的规范文件和 7 个 agent 提示词，运行 worker 的测试套件，核对 12 月已记录的线上问题。没有实际提交线上任务，运行时行为以代码和已有记录为准
+- 方法：通读 worker 的编排代码、6 个 skill 的规范文件和 7 个 agent 提示词，运行 worker 的测试套件，并参考近期的线上问题记录。没有实际提交线上任务，运行时行为以代码和已有记录为准
 
 ## 1. 结论
 
@@ -107,7 +107,7 @@ ROS 批量有"预览确认"这一步，单包完全可以有同样的设计：sp
 
 ### 4.5 修复闭环的成本和提示词膨胀
 
-每次修复是一轮"COPR 构建（排队加构建，几十分钟到 90 分钟）→ 拉日志 → 大模型诊断 → 改 spec → 重交"。单包最多 8 轮，任务 4 小时上限到了就停，这时报告只有一行超时（12 月已修）。
+每次修复是一轮"COPR 构建（排队加构建，几十分钟到 90 分钟）→ 拉日志 → 大模型诊断 → 改 spec → 重交"。单包最多 8 轮，任务 4 小时上限到了就停，这时报告只有一行超时。
 
 `pkg-fixer.md` 里的规则几乎每条都带一个事故编号或"实踩"注释：Maven parent POM 不能用裸名、`%autosetup -n` 不能跟着包名改、不能把 `Requires` 降级成 `Recommends`、GitHub commit 归档根目录是纯 SHA。这些知识是对的，但放在提示词里意味着模型每次都要在几百行规则里找对那一条。代码里已经有把规则下沉的例子（`verify_ros_spec_deps.py`、`precheck_failure.py`、`verify_spec_requires.py`），继续做下去比继续往提示词里加更可靠。
 
@@ -146,7 +146,7 @@ ROS 批量有"预览确认"这一步，单包完全可以有同样的设计：sp
 从用户角度看，现在的主要问题：
 
 - 等待时间长且不透明。2 到 4 小时的任务，页面上只有进度文字，没有"预计还要多久"和"现在卡在谁身上"（是排队、构建还是修复）。
-- 失败后的信息不够。12 月记录了三个问题：历史任务看不到提交参数、失败后没有重试按钮、超时任务报告为空。前两个已经合入 `main`（PR !204，12 月 11 日）并随 12 月 16 日的前端镜像部署到正式环境。第三个的修复提交 `86f87cb` 只在 `fix/ai-importer-timeout-report` 和 `feat/ai-import-record-ttl-14d` 两个分支上，`main` 的超时出口仍然直接写终态、不回写报告字段，所以正式环境上超时任务的报告还是空的。
+- 失败后的信息不够。历史任务看不到提交参数、失败后没有重试按钮这两项已经解决。超时任务的报告仍然为空：超时出口直接写终态，不回写已经完成的包清单、处置决策和报告字段，用户无法判断任务做到了哪一步。
 - 额度按账号每天 5 次，参数校验失败也扣，重试也扣。对需要反复调参的用户偏紧。
 - 报告回答了"做了什么"，没回答"下一步做什么"。一个成功任务结束后，用户要自己去 Packages 页面找包，再去点一键 PR 或 Add to openEuler；新包需要先建仓、多包仓库需要 `_multibuild`、含预编译产物需要说明，这些都不会出现在报告里。
 - 任务日志和 session 只保留 7 天，超时的 4 小时任务加上排查时间，很容易过期。
@@ -157,10 +157,10 @@ ROS 批量有"预览确认"这一步，单包完全可以有同样的设计：sp
 
 需要关注的地方：
 
-- 测试有 25 个长期失败（`tests/build_rpm/test_pre_check_deps.py` 21 个，`tests/quirks/` 4 个），12 月的记录里就提到它们在 `main` 上同样失败。门禁存在但已经不拦人，时间长了会失去意义。
+- 测试有 25 个长期失败（`tests/build_rpm/test_pre_check_deps.py` 21 个，`tests/quirks/` 4 个）。门禁存在但已经不拦人，时间长了会失去意义。
 - 实现已经迁到 `src/ai_importer/`，但 `SKILL.md` 和 agent 提示词仍然按 `skills/*/scripts/*.py` 的路径调用，靠 shim 转发。两套路径并存，新人容易改错地方。
 - `AGENTS.md` 有两份，worker 那份仍写着 `docker/importer-worker/worker.py`，实际入口已经是 `src/ai_importer/worker/`。
-- 安全方面，12 月 2 日的评审指出任务接口不校验归属、job 里明文存 `copr_token`、`upstream_url` 不限主机等问题。现在 `ai_import_ownership.patch` 已经加了任务归属和提交人校验，token 和 URL 白名单这两项这次没有重新核对。
+- 安全方面，此前的一次安全评审指出任务接口不校验归属、job 里明文存 `copr_token`、`upstream_url` 不限主机等问题。现在 `ai_import_ownership.patch` 已经加了任务归属和提交人校验，token 和 URL 白名单这两项这次没有重新核对。
 
 ## 8. 优化建议
 
@@ -193,9 +193,9 @@ ROS 批量有"预览确认"这一步，单包完全可以有同样的设计：sp
 - 代码：`docker/ai-importer-worker/`（`README.md`、`AGENTS.md`、`skills/build-rpm/SKILL.md`、`skills/build-rpm/spec-rules-*.md`、`skills/ros-batch-import/SKILL.md`、`skills/review-rpm/SKILL.md`、`opencode/agent/*.md`、`src/ai_importer/catalog/cascade.py`、`src/ai_importer/evaluation/gate/run_gate.py`、`src/ai_importer/evaluation/ci/run_ci_check.py`、`src/ai_importer/evaluation/check/source_download.py`、`src/ai_importer/building/submit_fix.py`、`src/ai_importer/evaluation/check/license.py`）
 - 前端：`docker/frontend/files/gitcode_pr/prflow.py`、`add_openeuler_pkg.patch`、`ai_import_ownership.patch`
 - 测试：在 `docker/ai-importer-worker/` 下执行 `PYTHONPATH=src python3 -m pytest -q`，5399 通过、25 失败
-- 耗时与成功率：`knowledge/ai-import-duration-analysis-v2.md`（2026-10-26 至 30 的 19 个任务）
-- 线上问题：`issues/2026-12-09-ai-importer-or依赖重复构建zfs.md`、`issues/2026-12-09-AI引包任务超时后Import Report为空.md`、`issues/2026-12-09-AI引包任务失败或超时后没有重试按钮.md`
-- 安全评审：`knowledge/AI引包API化-现状与目标-评审参考.md`
+- 耗时与成功率：2026-10-26 至 30 正式环境 19 个任务的统计
+- 线上问题：`lustre-release` 引入时 `or` 依赖被重复构建、超时任务报告为空、失败任务没有重试入口三份问题记录
+- 安全评审：AI 引包 API 化的现状与目标评审材料
 
 ## 附录 B：没有核实的点
 
