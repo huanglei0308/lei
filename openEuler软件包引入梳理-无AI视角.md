@@ -473,11 +473,22 @@ EUR 上 ROS SIG 的标准操作（`openeuler/ros` 的《EUR工具的使用》）
 
 ### 4.3 在 EUR 上处理一个仓库多个 spec
 
-EUR 的约束是"**一个 Package = 一次构建 = 一个 SRPM**"。所以：
+EUR 没有 `_multibuild`。EUR 里的“Package”是项目下的一个构建单元：一个 Package 对应一个源码来源、一个 spec 文件、一次构建和一份 SRPM（spec 自己再用 `%package` 拆多个二进制 RPM 是另一回事）。`_multibuild` 那套 flavor 列表属于 OBS/EulerMaker，EUR 不解析它。所以 `demos` 这种一个 git 仓库十几个 spec 的情况，要在同一个 EUR 项目里建十几个 Package。
 
-- 在项目里建 N 个 Package，`source_type=scm`，`clone_url` 相同，分别指定 `subdirectory`（spec 所在子目录）和 `spec`（文件名）。ROS SIG 的批量脚本就是遍历仓库目录下所有 `.spec`，每个建一个 `ros-humble-<spec 名>` 的 Package。
-- 或者先在本地把多包仓库拆成"一包一 spec + tarball"的单包仓库再提交。
-- `tito` 方式要求仓库有 `tito` 配置（`rel-eng/`、`tito.props`），适合本身就用 tito 管理的项目；`mock_scm` 方式只要求能指定 spec 路径，更通用。
+以 `demos` 的 `humble` 分支为例，同一个项目里会有这些 Package（Package 名只是项目内的唯一标识）：
+
+| Package | clone_url | committish | subdirectory | spec |
+|---|---|---|---|---|
+| `ros-humble-action-tutorials-cpp` | `https://atomgit.com/src-openeuler/demos.git` | `humble` | 空（spec 在仓库根） | `action-tutorials-cpp.spec` |
+| `ros-humble-action-tutorials-py` | 同上 | `humble` | 空 | `action-tutorials-py.spec` |
+| `ros-humble-demo-nodes-cpp` | 同上 | `humble` | 空 | `demo-nodes-cpp.spec` |
+| ... | 同上 | `humble` | 空 | ... |
+
+具体做法是：EUR 项目建好后，在 `Packages` 页反复点 `new package`，每个 Package 选 SCM 来源，`scm_type` 填 git，`clone_url` 和 `committish` 都填同一个仓库和分支，只有 `spec` 不同；如果 `.spec` 在仓库的子目录里，再把 `subdirectory` 填成那个相对路径。也可以不点页面，用 `copr` Python 客户端或 curl 调 API 循环创建：遍历仓库里所有 `*.spec`，每个 spec 调一次 `client.package_proxy.add(...)`（ROS SIG 的《EUR工具的使用》里有批量脚本示例）。创建完之后 `Rebuild all` 或逐个点 Rebuild，每个 Package 独立构建、各自产出自己的 SRPM 和 RPM，结果都放在这个项目的仓库里。
+
+如果不想在一个项目里挂这么多 Package，也可以在提交前把多包仓库拆成“一个仓库一个 spec”的几个仓库，再在 EUR 里一仓一包；但这只是把 N 个 Package 分摊到不同仓库，EUR 里仍然是一个 Package 对应一个 spec。
+
+`tito` 方式要求仓库有 `tito` 配置（`rel-eng/`、`tito.props`），适合本身就用 tito 管理的项目；`mock_scm` 方式只要求能指定 spec 路径，更通用。
 
 ---
 
